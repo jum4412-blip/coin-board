@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내 코인 상황판</title>
+<meta name="theme-color" content="#0a0d18">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a0d18;--pan:#111627;--pan2:#161c31;--line:#232b48;--ink:#e8ebf6;--mute:#8d95b5;--acc:#4d78ff;--up:#1fc98b;--dn:#f0475c;--warn:#f3b544}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip;padding-bottom:72px}
+h1,h2,.num{font-family:"Space Grotesk","Noto Sans KR",sans-serif}
+h2{font-size:19px;margin:0 0 10px}
+a{color:var(--acc)}
+button,select,input{font:inherit;color:var(--ink)}
+button{background:var(--pan2);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input{background:var(--pan2);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;font-size:16px;width:100%}
+.wrap{max-width:1240px;margin:0 auto;padding:0 14px}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:center;gap:12px;padding:10px 0;flex-wrap:wrap}
+.top .px{font-size:26px;font-weight:600}
+.chg{font-weight:600}
+.up{color:var(--up)}.dn{color:var(--dn)}.mute{color:var(--mute)}.warn{color:var(--warn)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.coins button{font-weight:600}
+.bar{display:flex;gap:6px;overflow-x:auto;padding:0 0 10px;scrollbar-width:none}
+.bar button{flex:none;min-height:36px;font-size:14px}
+.flow{display:flex;align-items:center;gap:8px;padding:8px 0;font-size:14px}
+.flow .meter{flex:1;height:8px;border-radius:4px;background:var(--dn);overflow:hidden}
+.flow .meter i{display:block;height:100%;background:var(--up);width:50%}
+#chart{height:min(56vh,480px)}
+#sub{height:130px;border-top:1px solid var(--line)}
+.legend{font-size:12px;color:var(--mute);padding:6px 0;display:flex;gap:12px;flex-wrap:wrap}
+.legend b{font-weight:500}
+section{padding:22px 0;border-top:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.card .k{font-size:13px;color:var(--mute)}
+.card .v{font-size:22px;font-weight:600}
+.card .s{font-size:13px;color:var(--mute)}
+.sig{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.sig .card .v{font-size:26px}
+.pill{display:inline-block;border-radius:99px;padding:1px 10px;font-size:13px;font-weight:600}
+.pill.long{background:#0f3b2c;color:var(--up)}.pill.short{background:#43141d;color:var(--dn)}.pill.flat{background:#232b48;color:var(--mute)}
+.dots{display:flex;gap:3px;margin:6px 0}.dots i{width:14px;height:14px;border-radius:3px;background:#232b48}
+.dots i.p{background:var(--up)}.dots i.n{background:var(--dn)}
+ul.whales{list-style:none;margin:0;padding:0;max-height:320px;overflow-y:auto}
+ul.whales li{display:grid;grid-template-columns:4.5em 3.2em 1fr auto;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;align-items:baseline}
+.brief{font-size:16px;line-height:1.75;background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.brief p{margin:0 0 6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:500}
+.scroll{overflow-x:auto}
+details{background:var(--pan);border:1px solid var(--line);border-radius:12px;margin:0 0 8px}
+details summary{padding:12px 14px;cursor:pointer;font-weight:500}
+details p{margin:0;padding:0 14px 12px;color:#c3c8dc}
+#rp{height:300px}
+.note{font-size:12px;color:var(--mute);margin-top:8px}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;background:#0d1120;border-top:1px solid var(--line);display:flex;justify-content:space-around;z-index:6}
+nav.tabs a{flex:1;text-align:center;color:var(--mute);text-decoration:none;font-size:12px;padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
+nav.tabs a b{display:block;font-size:15px;color:var(--ink);font-weight:500}
+#status{font-size:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+ <div class="wrap">
+  <div class="top">
+   <div class="row coins" id="coins"></div>
+   <div><span class="px num" id="px">—</span> <span class="chg num" id="chg"></span></div>
+   <span id="status" class="mute">연결 중…</span>
+  </div>
+  <div class="bar" id="tfs"></div>
+ </div>
+</header>
+
+<main class="wrap">
+ <div class="flow" title="이 페이지를 연 뒤 들어온 큰 체결의 매수·매도 금액">
+  <span class="up num" id="wbuy">$0</span>
+  <div class="meter"><i id="wmeter"></i></div>
+  <span class="dn num" id="wsell">$0</span>
+ </div>
+ <div class="legend" id="legend"></div>
+ <div id="chart"></div>
+ <div class="row" style="padding:6px 0">
+  <span class="mute" style="font-size:13px">아래 지표</span>
+  <button id="subRsi" aria-pressed="true">RSI</button>
+  <button id="subMacd" aria-pressed="false">MACD</button>
+  <span class="mute" style="font-size:13px;margin-left:8px">표시</span>
+  <button id="showWhale" aria-pressed="true">고래 체결</button>
+  <button id="showWall" aria-pressed="true">호가 벽</button>
+ </div>
+ <div id="sub"></div>
+
+ <section id="brief-sec">
+  <h2>오늘의 흐름</h2>
+  <div class="brief" id="brief">데이터를 모으는 중이에요…</div>
+  <div class="note">정해진 규칙으로 숫자를 읽어 만든 요약이에요. 예측이 아니에요.</div>
+ </section>
+
+ <section id="bot">
+  <h2>봇 신호 (지금 봇이 돌면)</h2>
+  <div class="sig" id="sig"></div>
+  <div class="note">서버 봇과 같은 계산이에요: 35·40·45일 이평 9개 신호 평균 × 변동성 조절(배율 1.5), 고변동성·BTC와 반대·펀딩 과열이면 절반. 매일 09:00(한국시간)에 닫힌 일봉 기준이라 하루 동안 바뀌지 않아요.</div>
+ </section>
+
+ <section id="acct">
+  <h2>내 계좌</h2>
+  <form id="acctForm" class="row" style="flex-wrap:nowrap">
+   <input id="addr" placeholder="하이퍼리퀴드 지갑 주소 0x…" autocomplete="off" spellcheck="false">
+   <button type="submit" style="flex:none;min-height:44px">보기</button>
+  </form>
+  <div id="acctOut" style="margin-top:10px"></div>
+  <div class="note">주소는 이 브라우저에만 저장돼요. 조회만 하고 주문은 못 해요.</div>
+ </section>
+
+ <section id="market">
+  <h2>시장 데이터</h2>
+  <div class="grid" id="mkt"></div>
+  <div class="scroll" style="margin-top:12px"><table id="mktTable"></table></div>
+ </section>
+
+ <section id="whale">
+  <h2>고래 체결</h2>
+  <div class="row" style="margin-bottom:8px"><span class="mute" style="font-size:13px">기준</span><span id="wth" class="num"></span><span class="mute" style="font-size:13px">이상 한 번에 체결된 주문 (페이지를 연 뒤부터)</span>
+   <select id="wx" aria-label="고래 기준 배수" style="background:var(--pan2);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 8px;font-size:16px"><option value="0.5">기준 ×0.5</option><option value="1">기준 ×1</option><option value="2">기준 ×2</option><option value="5">기준 ×5</option></select></div>
+  <ul class="whales" id="wlist"><li class="mute" style="display:block">아직 없어요. 큰 체결이 들어오면 여기 쌓여요.</li></ul>
+ </section>
+
+ <section id="replay">
+  <h2>리플레이 맞히기</h2>
+  <p class="mute" style="margin:0 0 8px">과거 일봉 60개를 보고, 다음 7일 뒤 가격이 오를지 내릴지 맞혀보세요.</p>
+  <div id="rp"></div>
+  <div class="row" style="margin-top:8px">
+   <button id="rpUp">오른다</button><button id="rpDn">내린다</button><button id="rpNext">다른 문제</button>
+   <span id="rpMsg" class="mute"></span>
+  </div>
+ </section>
+
+ <section id="dict">
+  <h2>지표 사전</h2>
+  <div id="dictList"></div>
+ </section>
+</main>
+
+<nav class="tabs">
+ <a href="#chart"><b>차트</b></a>
+ <a href="#brief-sec"><b>흐름</b></a>
+ <a href="#bot"><b>봇</b></a>
+ <a href="#whale"><b>고래</b></a>
+ <a href="#replay"><b>연습</b></a>
+</nav>
+
+<script src="lwc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
