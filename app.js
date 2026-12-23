@@ -212,13 +212,14 @@ function analyze(k) {
   // 추세선: 최근 꼭지점 두 개를 잇고, 그 사이·이후에 종가가 선을 크게 뚫지 않은 것 중 가장 최근 것
   const line = (P, up) => {
     for (let b = P.length - 1; b >= 1; b--) for (let a = b - 1; a >= Math.max(0, b - 4); a--) {
-      const p1 = P[a], p2 = P[b]; if (p2.i - p1.i < 8) continue;
+      const p1 = P[a], p2 = P[b]; if (p2.i - p1.i < 8 || k.length - p1.i > 150) continue;
       if (up ? p2.p <= p1.p : p2.p >= p1.p) continue;
       const m = (p2.p - p1.p) / (p2.i - p1.i), at = i => p1.p + m * (i - p1.i);
       let ok = true;
       for (let i = p1.i; i <= p2.i && ok; i++) if (up ? k[i].c < at(i) - A * 0.3 : k[i].c > at(i) + A * 0.3) ok = false;
       if (!ok) continue;
       const end = k.length - 1;
+      if (!(at(end) > 0) || Math.abs(at(end) / last - 1) > 0.4) continue;   // 너무 멀리 뻗은 선은 버림
       const broke = up ? k[end].c < at(end) - A * 0.2 : k[end].c > at(end) + A * 0.2;
       let off = 0;   // 평행 채널: 두 점 이후 반대쪽 끝까지의 거리
       for (let i = p1.i; i <= end; i++) off = up ? Math.max(off, k[i].h - at(i)) : Math.min(off, k[i].l - at(i));
