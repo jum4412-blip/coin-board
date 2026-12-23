@@ -11,10 +11,10 @@ const WHALE_USD = c => WHALE_BASE[c] * (S.wx || 1);
 const CFG = { days: [35, 40, 45], mult: 1.5, volTarget: 0.35 * 1.5, maxLev: 2.0 * 1.5, volDays: 20, hiQ: 0.8, fundHot: 0.2, maxGross: 2.0 * 1.5 };
 const TZ = -new Date().getTimezoneOffset() * 60;   // 차트 시간을 내 시간대로
 
-const S = { coin: "BTC", tf: "15m", candles: [], ctx: {}, daily: {}, fund7: {}, bot: null, whales: [], wsum: { B: 0, A: 0 }, book: null, sub: "rsi", showWhale: true, showWall: true, acct: null };
+const S = { showAuto: true, coin: "BTC", tf: "15m", candles: [], ctx: {}, daily: {}, fund7: {}, bot: null, whales: [], wsum: { B: 0, A: 0 }, book: null, sub: "rsi", showWhale: true, showWall: true, acct: null };
 try { Object.assign(S, JSON.parse(localStorage.getItem("hlpage") || "{}")); } catch (e) {}
 S.whales = []; S.wsum = { B: 0, A: 0 }; S.book = null;
-const save = () => { try { localStorage.setItem("hlpage", JSON.stringify({ coin: S.coin, tf: S.tf, sub: S.sub, showWhale: S.showWhale, showWall: S.showWall, addr: S.addr, wx: S.wx })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("hlpage", JSON.stringify({ coin: S.coin, tf: S.tf, sub: S.sub, showWhale: S.showWhale, showWall: S.showWall, showAuto: S.showAuto, addr: S.addr, wx: S.wx })); } catch (e) {} };
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -164,7 +164,7 @@ function drawAll(fit) {
     subB.setData(s.map((v, i) => ({ time: t[i], value: v })));
     subH.setData(m.map((v, i) => ({ time: t[i], value: v - s[i], color: v - s[i] >= 0 ? "rgba(31,201,139,.5)" : "rgba(240,71,92,.5)" })));
   }
-  drawMarkers(); drawWalls();
+  drawMarkers(); drawWalls(); drawAuto();
   if (fit) { const n = k.length; chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 120), to: n + 3 }); }
 }
 function drawMarkers() {
@@ -184,6 +184,66 @@ function drawWalls() {
   const top = (lv, n) => [...lv].sort((a, b) => b.sz * b.px - a.sz * a.px).slice(0, n);
   for (const b of top(bids, 1)) walls.push(candle.createPriceLine({ price: b.px, color: "rgba(31,201,139,.7)", lineWidth: 1, lineStyle: 1, title: "매수벽 " + usd(b.px * b.sz) }));
   for (const a of top(asks, 1)) walls.push(candle.createPriceLine({ price: a.px, color: "rgba(240,71,92,.7)", lineWidth: 1, lineStyle: 1, title: "매도벽 " + usd(a.px * a.sz) }));
+}
+
+/* ---------- 자동 지지·저항, 추세선 ---------- */
+let autoLevels = [], autoLines = [];
+function atr(k, n = 14) { const tr = k.map((x, i) => i ? Math.max(x.h - x.l, Math.abs(x.h - k[i - 1].c), Math.abs(x.l - k[i - 1].c)) : x.h - x.l); const a = tr.slice(-n); return a.reduce((s, x) => s + x, 0) / a.length; }
+function pivots(k, w = 5) {
+  const hi = [], lo = [];
+  for (let i = w; i < k.length - w; i++) {
+    let isH = true, isL = true;
+    for (let j = i - w; j <= i + w; j++) { if (k[j].h > k[i].h) isH = false; if (k[j].l < k[i].l) isL = false; }
+    if (isH) hi.push({ i, p: k[i].h }); if (isL) lo.push({ i, p: k[i].l });
+  }
+  return { hi, lo };
+}
+function analyze(k) {
+  if (k.length < 60) return null;
+  const A = atr(k), last = k[k.length - 1].c, { hi, lo } = pivots(k);
+  // 지지·저항: 꼭지점 가격을 ATR 0.5배 안에서 묶고, 2번 이상 닿은 가격대만
+  const pts = [...hi.map(x => ({ ...x, h: 1 })), ...lo.map(x => ({ ...x, h: 0 }))].sort((a, b) => a.p - b.p);
+  const cl = [];
+  for (const x of pts) { const c = cl[cl.length - 1]; if (c && x.p - c.ps[0] <= A * 0.6) c.ps.push(x.p), c.idx.push(x.i); else cl.push({ ps: [x.p], idx: [x.i] }); }
+  const lv = cl.filter(c => c.ps.length >= 2).map(c => ({ p: c.ps.reduce((s, x) => s + x, 0) / c.ps.length, n: c.ps.length, lastI: Math.max(...c.idx) }));
+  const score = l => l.n * 2 + l.lastI / k.length;
+  const above = lv.filter(l => l.p > last).sort((a, b) => a.p - b.p).slice(0, 4).sort((a, b) => score(b) - score(a)).slice(0, 2);
+  const below = lv.filter(l => l.p <= last).sort((a, b) => b.p - a.p).slice(0, 4).sort((a, b) => score(b) - score(a)).slice(0, 2);
+  // 추세선: 최근 꼭지점 두 개를 잇고, 그 사이·이후에 종가가 선을 크게 뚫지 않은 것 중 가장 최근 것
+  const line = (P, up) => {
+    for (let b = P.length - 1; b >= 1; b--) for (let a = b - 1; a >= Math.max(0, b - 4); a--) {
+      const p1 = P[a], p2 = P[b]; if (p2.i - p1.i < 8) continue;
+      if (up ? p2.p <= p1.p : p2.p >= p1.p) continue;
+      const m = (p2.p - p1.p) / (p2.i - p1.i), at = i => p1.p + m * (i - p1.i);
+      let ok = true;
+      for (let i = p1.i; i <= p2.i && ok; i++) if (up ? k[i].c < at(i) - A * 0.3 : k[i].c > at(i) + A * 0.3) ok = false;
+      if (!ok) continue;
+      const end = k.length - 1;
+      const broke = up ? k[end].c < at(end) - A * 0.2 : k[end].c > at(end) + A * 0.2;
+      return { i1: p1.i, p1: p1.p, i2: end, p2: at(end), up, broke, dist: last / at(end) - 1 };
+    }
+    return null;
+  };
+  const sup = line(lo, true), res = line(hi, false);
+  // 최근 3봉 안에 지지·저항 가격대를 종가로 넘었는지
+  const prev = k[k.length - 4]?.c ?? last, cross = [];
+  for (const l of lv) { if (prev < l.p && last > l.p + A * 0.2) cross.push({ up: true, ...l }); if (prev > l.p && last < l.p - A * 0.2) cross.push({ up: false, ...l }); }
+  return { A, above, below, sup, res, cross };
+}
+function drawAuto() {
+  autoLevels.forEach(l => candle.removePriceLine(l)); autoLevels = [];
+  autoLines.forEach(s => chart.removeSeries(s)); autoLines = [];
+  S.auto = S.showAuto ? analyze(S.candles) : null;
+  const R = S.auto; if (!R) return;
+  const t = i => S.candles[i].t / 1000 + TZ;
+  for (const l of R.above) autoLevels.push(candle.createPriceLine({ price: l.p, color: "rgba(240,71,92,.55)", lineWidth: 2, lineStyle: 0, title: `저항 ${l.n}회` }));
+  for (const l of R.below) autoLevels.push(candle.createPriceLine({ price: l.p, color: "rgba(31,201,139,.55)", lineWidth: 2, lineStyle: 0, title: `지지 ${l.n}회` }));
+  for (const L of [R.sup, R.res]) {
+    if (!L) continue;
+    const s = chart.addLineSeries({ color: L.up ? "#2ee6a8" : "#ff7a8c", lineWidth: 2, lineStyle: L.broke ? 2 : 0, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    s.setData([{ time: t(L.i1), value: L.p1 }, { time: t(L.i2), value: L.p2 }]);
+    autoLines.push(s);
+  }
 }
 
 async function loadCandles() {
@@ -302,12 +362,23 @@ function renderBrief() {
   }
   const r = rsi(c)[L];
   out.push(`${S.tf}봉 RSI는 <b class="num">${fmt(r, 1)}</b>로 ${r >= 70 ? "과열 구간" : r <= 30 ? "침체 구간" : r >= 55 ? "매수 쪽이 조금 강한 편" : r <= 45 ? "매도 쪽이 조금 강한 편" : "중립"}이에요.`);
+  const R = S.auto;
+  if (R) {
+    const f = l => fmt(l.p, pxd(l.p));
+    const a = R.above[0] && [...R.above].sort((x, y) => x.p - y.p)[0], b = R.below[0] && [...R.below].sort((x, y) => y.p - x.p)[0];
+    out.push(`${S.tf}봉 자동 지지·저항: 위 저항 ${a ? `<b class="dn num">${f(a)}</b> (${pct(a.p / p - 1)}, ${a.n}번 닿음)` : "없음"}, 아래 지지 ${b ? `<b class="up num">${f(b)}</b> (${pct(b.p / p - 1)}, ${b.n}번 닿음)` : "없음"}.`);
+    const tl = [];
+    if (R.sup) tl.push(R.sup.broke ? `상승 추세선(${fmt(R.sup.p2, pxd(p))})을 <b class="dn">아래로 이탈</b>했어요` : `상승 추세선은 ${fmt(R.sup.p2, pxd(p))}(${pct(-R.sup.dist)} 아래)에서 받치고 있어요`);
+    if (R.res) tl.push(R.res.broke ? `하락 추세선(${fmt(R.res.p2, pxd(p))})을 <b class="up">위로 돌파</b>했어요` : `하락 추세선은 ${fmt(R.res.p2, pxd(p))}(${pct(-R.res.dist)} 위)에서 누르고 있어요`);
+    if (tl.length) out.push(tl.join(", ") + ".");
+    for (const c of R.cross.slice(0, 2)) out.push(`최근 3봉 안에 ${fmt(c.p, pxd(c.p))} 가격대를 ${c.up ? '<b class="up">위로 돌파</b>' : '<b class="dn">아래로 이탈</b>'}했어요.`);
+  }
   const f = +x.funding * 24 * 365;
   out.push(`펀딩은 연 ${pct(f, 1)}로 ${Math.abs(f) > CFG.fundHot ? (f > 0 ? "롱이 몰려 과열된" : "숏이 몰려 과열된") : f > 0.05 ? "롱이 조금 더 많은" : f < -0.02 ? "숏이 조금 더 많은" : "평범한"} 상태예요.`);
   const tot = S.wsum.B + S.wsum.A;
   if (tot) out.push(`페이지를 연 뒤 큰 체결은 매수 ${usd(S.wsum.B)}, 매도 ${usd(S.wsum.A)}로 ${S.wsum.B > S.wsum.A * 1.2 ? "매수가 많아요" : S.wsum.A > S.wsum.B * 1.2 ? "매도가 많아요" : "비슷해요"}.`);
   const b = S.bot?.[S.coin];
-  if (b) out.push(`봇 기준(일봉 35~45일 이평)으로는 <b class="${cls(b.d)}">${b.d > 0 ? "롱" : b.d < 0 ? "숏" : "관망"}</b>, 목표 노출은 계좌의 ${fmt(Math.abs(b.share), 2)}배예요.${b.why.length ? " (" + esc(b.why.join(", ")) + "로 절반 축소)" : ""}`);
+  if (b) out.push(`봇 기준(일봉 35~45일 이평)으로는 <b class="${cls(b.d)}">${b.d > 0 ? "롱" : b.d < 0 ? "숏" : "관망"}</b>, 목표 노출은 계좌의 ${fmt(Math.abs(b.share), 2)}배예요.${b.why.length ? " (" + esc(b.why.join(", ")) + " 때문에 절반 축소)" : ""}`);
   else if (!BOT_COINS.includes(S.coin)) out.push(`${S.coin}는 봇이 거래하지 않는 코인이에요.`);
   $("brief").innerHTML = out.map(s => `<p>${s}</p>`).join("");
 }
@@ -346,6 +417,8 @@ const DICT = [
   ["펀딩", "선물 가격을 현물에 붙여두려고 롱과 숏이 1시간마다 주고받는 돈이에요. 양수면 롱이 숏에게 내요. 연환산 ±20%를 넘으면 봇은 같은 방향 포지션을 절반으로 줄여요."],
   ["미결제약정 (OI)", "아직 청산되지 않은 선물 계약의 총액이에요. 가격과 함께 늘면 새 돈이 들어오는 중이라는 뜻이에요."],
   ["고래 체결", "한 번에 큰 금액이 체결된 주문이에요(기본 BTC 5만 달러, ETH 2.5만 달러, SOL·HYPE 1만 달러 이상, 고래 칸에서 바꿀 수 있어요). 차트에는 초록 점(매수)과 빨강 점(매도)으로 찍혀요. 하이퍼리퀴드 체결만 보여서 바이낸스 같은 다른 거래소와 숫자가 달라요."],
+  ["자동 지지·저항", "차트에서 좌우 5개 봉보다 높거나 낮았던 꼭지점을 찾고, 비슷한 가격(ATR의 절반 이내)에 두 번 이상 닿은 곳을 굵은 선으로 그려요. 빨강은 위 저항, 초록은 아래 지지이고 \"n회\"는 닿은 횟수예요."],
+  ["자동 추세선", "최근 저점 두 개(오르는 중) 또는 고점 두 개(내리는 중)를 이은 선이에요. 그 사이에 종가가 선을 뚫지 않은 것만 골라요. 점선으로 바뀌면 지금 가격이 그 선을 이탈·돌파한 상태예요. 봇 매매에는 쓰지 않고, 이 선만으로 수익이 나는지는 아직 검증하지 않았어요."],
   ["호가 벽", "주문장에서 가장 큰 매수·매도 대기 주문이 몰린 가격이에요. 언제든 취소될 수 있어서 참고만 하세요."],
   ["봇 목표 노출", "계좌 평가금 대비 포지션 크기예요. +1.00배면 평가금만큼 롱, −0.50배면 평가금 절반만큼 숏이에요."]
 ];
@@ -382,7 +455,7 @@ function controls() {
   $("coins").innerHTML = COINS.map(c => `<button data-c="${c}" aria-pressed="${c === S.coin}">${c}</button>`).join("");
   $("tfs").innerHTML = TFS.map(([t]) => `<button data-t="${t}" aria-pressed="${t === S.tf}">${t === "1d" ? "1일 (봇)" : t}</button>`).join("");
   $("subRsi").setAttribute("aria-pressed", S.sub === "rsi"); $("subMacd").setAttribute("aria-pressed", S.sub === "macd");
-  $("showWhale").setAttribute("aria-pressed", S.showWhale); $("showWall").setAttribute("aria-pressed", S.showWall);
+  $("showWhale").setAttribute("aria-pressed", S.showWhale); $("showWall").setAttribute("aria-pressed", S.showWall); $("showAuto").setAttribute("aria-pressed", S.showAuto);
 }
 $("coins").addEventListener("click", e => { const c = e.target.closest("button")?.dataset.c; if (!c || c === S.coin) return; S.coin = c; S.book = null; save(); controls(); resub(); loadCandles(); renderMarket(); renderWhales(); });
 $("wx").addEventListener("change", e => { S.wx = +e.target.value; save(); renderWhales(); drawMarkers(); renderBrief(); });
@@ -390,6 +463,7 @@ $("tfs").addEventListener("click", e => { const t = e.target.closest("button")?.
 $("subRsi").onclick = () => { S.sub = "rsi"; save(); controls(); drawAll(false); };
 $("subMacd").onclick = () => { S.sub = "macd"; save(); controls(); drawAll(false); };
 $("showWhale").onclick = () => { S.showWhale = !S.showWhale; save(); controls(); drawMarkers(); };
+$("showAuto").onclick = () => { S.showAuto = !S.showAuto; save(); controls(); drawAuto(); renderBrief(); };
 $("showWall").onclick = () => { S.showWall = !S.showWall; save(); controls(); drawWalls(); };
 $("acctForm").addEventListener("submit", e => { e.preventDefault(); S.addr = $("addr").value.trim(); save(); loadAcct(); });
 $("rpUp").onclick = () => rpGuess(true); $("rpDn").onclick = () => rpGuess(false); $("rpNext").onclick = rpNew;
