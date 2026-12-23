@@ -11,10 +11,10 @@ const WHALE_USD = c => WHALE_BASE[c] * (S.wx || 1);
 const CFG = { days: [35, 40, 45], mult: 1.5, volTarget: 0.35 * 1.5, maxLev: 2.0 * 1.5, volDays: 20, hiQ: 0.8, fundHot: 0.2, maxGross: 2.0 * 1.5 };
 const TZ = -new Date().getTimezoneOffset() * 60;   // 차트 시간을 내 시간대로
 
-const S = { showAuto: true, coin: "BTC", tf: "15m", candles: [], ctx: {}, daily: {}, fund7: {}, bot: null, whales: [], wsum: { B: 0, A: 0 }, book: null, sub: "rsi", showWhale: true, showWall: true, acct: null };
+const S = { showAuto: true, showChan: true, showFib: false, coin: "BTC", tf: "15m", candles: [], ctx: {}, daily: {}, fund7: {}, bot: null, whales: [], wsum: { B: 0, A: 0 }, book: null, sub: "rsi", showWhale: true, showWall: true, acct: null };
 try { Object.assign(S, JSON.parse(localStorage.getItem("hlpage") || "{}")); } catch (e) {}
 S.whales = []; S.wsum = { B: 0, A: 0 }; S.book = null;
-const save = () => { try { localStorage.setItem("hlpage", JSON.stringify({ coin: S.coin, tf: S.tf, sub: S.sub, showWhale: S.showWhale, showWall: S.showWall, showAuto: S.showAuto, addr: S.addr, wx: S.wx })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("hlpage", JSON.stringify({ coin: S.coin, tf: S.tf, sub: S.sub, showWhale: S.showWhale, showWall: S.showWall, showAuto: S.showAuto, showChan: S.showChan, showFib: S.showFib, addr: S.addr, wx: S.wx })); } catch (e) {} };
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -164,7 +164,7 @@ function drawAll(fit) {
     subB.setData(s.map((v, i) => ({ time: t[i], value: v })));
     subH.setData(m.map((v, i) => ({ time: t[i], value: v - s[i], color: v - s[i] >= 0 ? "rgba(31,201,139,.5)" : "rgba(240,71,92,.5)" })));
   }
-  drawMarkers(); drawWalls(); drawAuto();
+  drawMarkers(); drawWalls(); drawAuto(); if (typeof drawMine === "function") drawMine();
   if (fit) { const n = k.length; chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 120), to: n + 3 }); }
 }
 function drawMarkers() {
@@ -220,7 +220,9 @@ function analyze(k) {
       if (!ok) continue;
       const end = k.length - 1;
       const broke = up ? k[end].c < at(end) - A * 0.2 : k[end].c > at(end) + A * 0.2;
-      return { i1: p1.i, p1: p1.p, i2: end, p2: at(end), up, broke, dist: last / at(end) - 1 };
+      let off = 0;   // 평행 채널: 두 점 이후 반대쪽 끝까지의 거리
+      for (let i = p1.i; i <= end; i++) off = up ? Math.max(off, k[i].h - at(i)) : Math.min(off, k[i].l - at(i));
+      return { i1: p1.i, p1: p1.p, i2: end, p2: at(end), up, broke, dist: last / at(end) - 1, off };
     }
     return null;
   };
@@ -228,7 +230,15 @@ function analyze(k) {
   // 최근 3봉 안에 지지·저항 가격대를 종가로 넘었는지
   const prev = k[k.length - 4]?.c ?? last, cross = [];
   for (const l of lv) { if (prev < l.p && last > l.p + A * 0.2) cross.push({ up: true, ...l }); if (prev > l.p && last < l.p - A * 0.2) cross.push({ up: false, ...l }); }
-  return { A, above, below, sup, res, cross };
+  // 피보나치: 최근 120봉의 가장 큰 흔들림(고점↔저점)
+  const w = k.slice(-120), off0 = k.length - w.length;
+  let hiI = 0, loI = 0; w.forEach((x, i) => { if (x.h > w[hiI].h) hiI = i; if (x.l < w[loI].l) loI = i; });
+  const H = w[hiI].h, Lw = w[loI].l, downSwing = hiI < loI;   // 고점 뒤 저점 = 하락 뒤 반등 구간
+  const fib = [0.236, 0.382, 0.5, 0.618, 0.786].map(r => ({ r, p: downSwing ? Lw + (H - Lw) * r : H - (H - Lw) * r }));
+  const fibInfo = { H, L: Lw, downSwing, hiI: hiI + off0, loI: loI + off0 };
+  // 삼각수렴: 오르는 지지선과 내리는 저항선이 둘 다 살아 있고 점점 좁아질 때
+  const tri = sup && res && !sup.broke && !res.broke && res.p2 > sup.p2 && (res.p2 - sup.p2) < (Math.max(...k.slice(Math.max(sup.i1, res.i1)).map(x => x.h)) - Math.min(...k.slice(Math.max(sup.i1, res.i1)).map(x => x.l))) * 0.6;
+  return { A, above, below, sup, res, cross, fib, fibInfo, tri };
 }
 function drawAuto() {
   autoLevels.forEach(l => candle.removePriceLine(l)); autoLevels = [];
@@ -238,11 +248,17 @@ function drawAuto() {
   const t = i => S.candles[i].t / 1000 + TZ;
   for (const l of R.above) autoLevels.push(candle.createPriceLine({ price: l.p, color: "rgba(240,71,92,.55)", lineWidth: 2, lineStyle: 0, title: `저항 ${l.n}회` }));
   for (const l of R.below) autoLevels.push(candle.createPriceLine({ price: l.p, color: "rgba(31,201,139,.55)", lineWidth: 2, lineStyle: 0, title: `지지 ${l.n}회` }));
+  const seg = (a, b, opt) => { const s = chart.addLineSeries({ priceLineVisible: false, crosshairMarkerVisible: false, ...opt }); s.setData([{ time: t(a.i), value: a.p }, { time: t(b.i), value: b.p }]); autoLines.push(s); };
   for (const L of [R.sup, R.res]) {
     if (!L) continue;
-    const s = chart.addLineSeries({ color: L.up ? "#2ee6a8" : "#ff7a8c", lineWidth: 2, lineStyle: L.broke ? 2 : 0, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-    s.setData([{ time: t(L.i1), value: L.p1 }, { time: t(L.i2), value: L.p2 }]);
-    autoLines.push(s);
+    const col = L.up ? "#2ee6a8" : "#ff7a8c";
+    seg({ i: L.i1, p: L.p1 }, { i: L.i2, p: L.p2 }, { color: col, lineWidth: 3, lineStyle: L.broke ? 2 : 0, lastValueVisible: true, title: (L.up ? "상승 추세선" : "하락 추세선") + (L.broke ? " 이탈" : "") });
+    if (S.showChan && !L.broke && L.off) seg({ i: L.i1, p: L.p1 + L.off }, { i: L.i2, p: L.p2 + L.off }, { color: col, lineWidth: 1, lineStyle: 1, lastValueVisible: true, title: "채널" });
+  }
+  if (S.showFib) {
+    const F = R.fibInfo;
+    seg({ i: F.downSwing ? F.hiI : F.loI, p: F.downSwing ? F.H : F.L }, { i: F.downSwing ? F.loI : F.hiI, p: F.downSwing ? F.L : F.H }, { color: "rgba(243,181,68,.6)", lineWidth: 1, lineStyle: 2, lastValueVisible: false });
+    for (const f of R.fib) autoLevels.push(candle.createPriceLine({ price: f.p, color: f.r === 0.618 || f.r === 0.5 ? "rgba(243,181,68,.85)" : "rgba(243,181,68,.4)", lineWidth: 1, lineStyle: 1, title: "피보 " + f.r }));
   }
 }
 
@@ -371,6 +387,8 @@ function renderBrief() {
     if (R.sup) tl.push(R.sup.broke ? `상승 추세선(${fmt(R.sup.p2, pxd(p))})을 <b class="dn">아래로 이탈</b>했어요` : `상승 추세선은 ${fmt(R.sup.p2, pxd(p))}(${pct(-R.sup.dist)} 아래)에서 받치고 있어요`);
     if (R.res) tl.push(R.res.broke ? `하락 추세선(${fmt(R.res.p2, pxd(p))})을 <b class="up">위로 돌파</b>했어요` : `하락 추세선은 ${fmt(R.res.p2, pxd(p))}(${pct(-R.res.dist)} 위)에서 누르고 있어요`);
     if (tl.length) out.push(tl.join(", ") + ".");
+    if (R.tri) out.push(`상승 지지선과 하락 저항선이 좁아지는 <b class="warn">삼각수렴</b> 모양이에요. 어느 쪽으로든 크게 움직이기 전일 때가 많아요.`);
+    if (S.showFib) { const F = R.fibInfo, near = R.fib.reduce((a, b) => Math.abs(b.p - p) < Math.abs(a.p - p) ? b : a); out.push(`최근 ${F.downSwing ? "하락" : "상승"} 폭(${fmt(F.downSwing ? F.H : F.L, pxd(p))} → ${fmt(F.downSwing ? F.L : F.H, pxd(p))})의 피보나치 ${near.r} 자리(${fmt(near.p, pxd(p))})가 지금 가격과 가장 가까워요.`); }
     for (const c of R.cross.slice(0, 2)) out.push(`최근 3봉 안에 ${fmt(c.p, pxd(c.p))} 가격대를 ${c.up ? '<b class="up">위로 돌파</b>' : '<b class="dn">아래로 이탈</b>'}했어요.`);
   }
   const f = +x.funding * 24 * 365;
@@ -419,6 +437,10 @@ const DICT = [
   ["고래 체결", "한 번에 큰 금액이 체결된 주문이에요(기본 BTC 5만 달러, ETH 2.5만 달러, SOL·HYPE 1만 달러 이상, 고래 칸에서 바꿀 수 있어요). 차트에는 초록 점(매수)과 빨강 점(매도)으로 찍혀요. 하이퍼리퀴드 체결만 보여서 바이낸스 같은 다른 거래소와 숫자가 달라요."],
   ["자동 지지·저항", "차트에서 좌우 5개 봉보다 높거나 낮았던 꼭지점을 찾고, 비슷한 가격(ATR의 절반 이내)에 두 번 이상 닿은 곳을 굵은 선으로 그려요. 빨강은 위 저항, 초록은 아래 지지이고 \"n회\"는 닿은 횟수예요."],
   ["자동 추세선", "최근 저점 두 개(오르는 중) 또는 고점 두 개(내리는 중)를 이은 선이에요. 그 사이에 종가가 선을 뚫지 않은 것만 골라요. 점선으로 바뀌면 지금 가격이 그 선을 이탈·돌파한 상태예요. 봇 매매에는 쓰지 않고, 이 선만으로 수익이 나는지는 아직 검증하지 않았어요."],
+  ["추세 채널", "추세선과 나란히, 그 기간 가격이 가장 멀리 간 곳에 그은 가는 점선이에요. 가격이 대체로 두 선 사이에서 움직인다고 보는 작도예요."],
+  ["피보나치", "최근 120봉에서 가장 큰 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 되돌림이 멈출 만한 자리로 많이들 봐요. 0.5와 0.618을 진하게 그려요."],
+  ["삼각수렴", "오르는 지지선과 내리는 저항선 사이가 좁아지는 모양이에요. 방향은 알려주지 않고, 곧 크게 움직일 수 있다는 정도의 뜻이에요."],
+  ["직접 긋기", "\"직접 긋기\" 버튼을 누르고 차트에서 두 점을 누르면 파란 선이 그어지고 오늘 봉까지 이어져요. 같은 봉을 두 번 누르면 수평선이에요. 코인·봉 단위별로 이 기기에 저장돼요."],
   ["호가 벽", "주문장에서 가장 큰 매수·매도 대기 주문이 몰린 가격이에요. 언제든 취소될 수 있어서 참고만 하세요."],
   ["봇 목표 노출", "계좌 평가금 대비 포지션 크기예요. +1.00배면 평가금만큼 롱, −0.50배면 평가금 절반만큼 숏이에요."]
 ];
@@ -450,12 +472,43 @@ function connect() {
   setInterval(() => wsSend({ method: "ping" }), 30000);
 }
 
+/* ---------- 직접 긋기 ---------- */
+let myLines = [], anchor = null, drawMode = false;
+const dkey = () => S.coin + "_" + S.tf;
+function loadDraw() { try { return JSON.parse(localStorage.getItem("hldraw") || "{}"); } catch (e) { return {}; } }
+function drawMine() {
+  myLines.forEach(s => chart.removeSeries(s)); myLines = [];
+  const L = loadDraw()[dkey()] || [], k = S.candles; if (!k.length) return;
+  const lastT = k[k.length - 1].t;
+  for (const d of L) {
+    const m = (d.p2 - d.p1) / (d.t2 - d.t1 || 1), endT = Math.max(d.t2, lastT);
+    const s = chart.addLineSeries({ color: "#4d9bff", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    const pts = [{ time: d.t1 / 1000 + TZ, value: d.p1 }];
+    if (d.t2 !== d.t1) pts.push({ time: endT / 1000 + TZ, value: d.p1 + m * (endT - d.t1) });
+    else pts.push({ time: lastT / 1000 + TZ, value: d.p1 });   // 같은 봉을 두 번 누르면 수평선
+    if (pts[1].time > pts[0].time) { s.setData(pts); myLines.push(s); } else chart.removeSeries(s);
+  }
+}
+chart.subscribeClick(e => {
+  if (!drawMode || !e.point || e.time == null) return;
+  const p = candle.coordinateToPrice(e.point.y); if (p == null) return;
+  const tms = (e.time - TZ) * 1000;
+  if (!anchor) { anchor = { t: tms, p }; $("drawMsg").textContent = "두 번째 점을 누르세요 (같은 봉이면 수평선)"; return; }
+  const a = anchor.t <= tms ? anchor : { t: tms, p }, b = anchor.t <= tms ? { t: tms, p } : anchor;
+  const all = loadDraw(); (all[dkey()] = all[dkey()] || []).push({ t1: a.t, p1: a.p, t2: b.t, p2: b.p });
+  try { localStorage.setItem("hldraw", JSON.stringify(all)); } catch (err) {}
+  anchor = null; $("drawMsg").textContent = "선을 그었어요. 계속 그리려면 다시 두 점을 누르세요"; drawMine();
+});
+$("drawBtn").onclick = () => { drawMode = !drawMode; anchor = null; $("drawBtn").setAttribute("aria-pressed", drawMode); $("drawMsg").textContent = drawMode ? "첫 번째 점을 누르세요" : ""; };
+$("drawUndo").onclick = () => { const all = loadDraw(); (all[dkey()] || []).pop(); try { localStorage.setItem("hldraw", JSON.stringify(all)); } catch (e) {} drawMine(); };
+$("drawClear").onclick = () => { const all = loadDraw(); delete all[dkey()]; try { localStorage.setItem("hldraw", JSON.stringify(all)); } catch (e) {} drawMine(); $("drawMsg").textContent = "이 코인·봉의 내 선을 지웠어요"; };
+
 /* ---------- 컨트롤 ---------- */
 function controls() {
   $("coins").innerHTML = COINS.map(c => `<button data-c="${c}" aria-pressed="${c === S.coin}">${c}</button>`).join("");
   $("tfs").innerHTML = TFS.map(([t]) => `<button data-t="${t}" aria-pressed="${t === S.tf}">${t === "1d" ? "1일 (봇)" : t}</button>`).join("");
   $("subRsi").setAttribute("aria-pressed", S.sub === "rsi"); $("subMacd").setAttribute("aria-pressed", S.sub === "macd");
-  $("showWhale").setAttribute("aria-pressed", S.showWhale); $("showWall").setAttribute("aria-pressed", S.showWall); $("showAuto").setAttribute("aria-pressed", S.showAuto);
+  $("showWhale").setAttribute("aria-pressed", S.showWhale); $("showWall").setAttribute("aria-pressed", S.showWall); $("showAuto").setAttribute("aria-pressed", S.showAuto); $("showChan").setAttribute("aria-pressed", S.showChan); $("showFib").setAttribute("aria-pressed", S.showFib);
 }
 $("coins").addEventListener("click", e => { const c = e.target.closest("button")?.dataset.c; if (!c || c === S.coin) return; S.coin = c; S.book = null; save(); controls(); resub(); loadCandles(); renderMarket(); renderWhales(); });
 $("wx").addEventListener("change", e => { S.wx = +e.target.value; save(); renderWhales(); drawMarkers(); renderBrief(); });
@@ -463,6 +516,8 @@ $("tfs").addEventListener("click", e => { const t = e.target.closest("button")?.
 $("subRsi").onclick = () => { S.sub = "rsi"; save(); controls(); drawAll(false); };
 $("subMacd").onclick = () => { S.sub = "macd"; save(); controls(); drawAll(false); };
 $("showWhale").onclick = () => { S.showWhale = !S.showWhale; save(); controls(); drawMarkers(); };
+$("showChan").onclick = () => { S.showChan = !S.showChan; save(); controls(); drawAuto(); };
+$("showFib").onclick = () => { S.showFib = !S.showFib; save(); controls(); drawAuto(); renderBrief(); };
 $("showAuto").onclick = () => { S.showAuto = !S.showAuto; save(); controls(); drawAuto(); renderBrief(); };
 $("showWall").onclick = () => { S.showWall = !S.showWall; save(); controls(); drawWalls(); };
 $("acctForm").addEventListener("submit", e => { e.preventDefault(); S.addr = $("addr").value.trim(); save(); loadAcct(); });
