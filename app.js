@@ -11,10 +11,10 @@ const WHALE_USD = c => WHALE_BASE[c] * (S.wx || 1);
 const CFG = { days: [35, 40, 45], mult: 1.5, volTarget: 0.35 * 1.5, maxLev: 2.0 * 1.5, volDays: 20, hiQ: 0.8, fundHot: 0.2, maxGross: 2.0 * 1.5 };
 const TZ = -new Date().getTimezoneOffset() * 60;   // 차트 시간을 내 시간대로
 
-const S = { showAuto: true, showChan: true, showFib: false, coin: "BTC", tf: "15m", candles: [], ctx: {}, daily: {}, fund7: {}, bot: null, whales: [], wsum: { B: 0, A: 0 }, book: null, sub: "rsi", showWhale: true, showWall: true, acct: null };
+const S = { showMine: true, showAuto: true, showChan: true, showFib: false, coin: "BTC", tf: "15m", candles: [], ctx: {}, daily: {}, fund7: {}, bot: null, whales: [], wsum: { B: 0, A: 0 }, book: null, sub: "rsi", showWhale: true, showWall: true, acct: null };
 try { Object.assign(S, JSON.parse(localStorage.getItem("hlpage") || "{}")); } catch (e) {}
 S.whales = []; S.wsum = { B: 0, A: 0 }; S.book = null;
-const save = () => { try { localStorage.setItem("hlpage", JSON.stringify({ coin: S.coin, tf: S.tf, sub: S.sub, showWhale: S.showWhale, showWall: S.showWall, showAuto: S.showAuto, showChan: S.showChan, showFib: S.showFib, addr: S.addr, wx: S.wx })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("hlpage", JSON.stringify({ coin: S.coin, tf: S.tf, sub: S.sub, showWhale: S.showWhale, showWall: S.showWall, showMine: S.showMine, showAuto: S.showAuto, showChan: S.showChan, showFib: S.showFib, addr: S.addr, wx: S.wx })); } catch (e) {} };
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -168,13 +168,18 @@ function drawAll(fit) {
   if (fit) { const n = k.length; chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 120), to: n + 3 }); }
 }
 function drawMarkers() {
-  if (!S.showWhale || !S.candles.length) { candle.setMarkers([]); return; }
+  if (!S.candles.length) { candle.setMarkers([]); return; }
   const sec = TFS.find(x => x[0] === S.tf)[1];
   const first = S.candles[0].t;
-  const m = S.whales.filter(w => w.coin === S.coin && w.time >= first && w.usd >= WHALE_USD(w.coin)).slice(0, 60).map(w => ({
+  const notes = typeof loadNotes === "function" ? loadNotes() : {};
+  const mine = (S.showMine && S.trades ? S.trades : []).filter(t => t.coin === S.coin && t.time >= first).map(t => ({
+    time: Math.floor(t.time / 1000 / sec) * sec + TZ, position: t.side === "B" ? "belowBar" : "aboveBar", shape: t.side === "B" ? "arrowUp" : "arrowDown",
+    color: t.bot ? "#8d95b5" : "#4d9bff", size: 1.4, text: (t.bot ? "봇 " : "") + (DIR_KO[t.dir] || t.dir) + (notes[t.oid]?.text ? " · 메모" : "")
+  }));
+  const m = (S.showWhale ? S.whales : []).filter(w => w.coin === S.coin && w.time >= first && w.usd >= WHALE_USD(w.coin)).slice(0, 60).map(w => ({
     time: Math.floor(w.time / 1000 / sec) * sec + TZ, position: w.side === "B" ? "belowBar" : "aboveBar",
     color: w.side === "B" ? "#1fc98b" : "#f0475c", shape: "circle", size: Math.min(2.5, 0.6 + w.usd / WHALE_USD(w.coin) / 4)
-  })).sort((a, b) => a.time - b.time);
+  })).concat(mine).sort((a, b) => a.time - b.time);
   candle.setMarkers(m);
 }
 function drawWalls() {
@@ -223,7 +228,9 @@ function analyze(k) {
       const broke = up ? k[end].c < at(end) - A * 0.2 : k[end].c > at(end) + A * 0.2;
       let off = 0;   // 평행 채널: 두 점 이후 반대쪽 끝까지의 거리
       for (let i = p1.i; i <= end; i++) off = up ? Math.max(off, k[i].h - at(i)) : Math.min(off, k[i].l - at(i));
-      return { i1: p1.i, p1: p1.p, i2: end, p2: at(end), up, broke, dist: last / at(end) - 1, off };
+      let bi = end;   // 이탈·돌파했으면 처음 뚫은 봉까지만 그림
+      if (broke) for (let i = p2.i; i <= end; i++) if (up ? k[i].c < at(i) - A * 0.2 : k[i].c > at(i) + A * 0.2) { bi = i; break; }
+      return { i1: p1.i, p1: p1.p, i2: end, p2: at(end), up, broke, dist: last / at(end) - 1, off, bi, pb: at(bi) };
     }
     return null;
   };
@@ -253,7 +260,7 @@ function drawAuto() {
   for (const L of [R.sup, R.res]) {
     if (!L) continue;
     const col = L.up ? "#2ee6a8" : "#ff7a8c";
-    seg({ i: L.i1, p: L.p1 }, { i: L.i2, p: L.p2 }, { color: col, lineWidth: 3, lineStyle: L.broke ? 2 : 0, lastValueVisible: true, title: (L.up ? "상승 추세선" : "하락 추세선") + (L.broke ? " 이탈" : "") });
+    seg({ i: L.i1, p: L.p1 }, L.broke ? { i: L.bi, p: L.pb } : { i: L.i2, p: L.p2 }, { color: col, lineWidth: 3, lineStyle: L.broke ? 2 : 0, lastValueVisible: true, title: L.up ? (L.broke ? "상승 추세선 이탈" : "상승 추세선") : (L.broke ? "하락 추세선 돌파" : "하락 추세선") });
     if (S.showChan && !L.broke && L.off) seg({ i: L.i1, p: L.p1 + L.off }, { i: L.i2, p: L.p2 + L.off }, { color: col, lineWidth: 1, lineStyle: 1, lastValueVisible: true, title: "채널" });
   }
   if (S.showFib) {
@@ -442,6 +449,7 @@ const DICT = [
   ["피보나치", "최근 120봉에서 가장 큰 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 되돌림이 멈출 만한 자리로 많이들 봐요. 0.5와 0.618을 진하게 그려요."],
   ["삼각수렴", "오르는 지지선과 내리는 저항선 사이가 좁아지는 모양이에요. 방향은 알려주지 않고, 곧 크게 움직일 수 있다는 정도의 뜻이에요."],
   ["직접 긋기", "\"직접 긋기\" 버튼을 누르고 차트에서 두 점을 누르면 파란 선이 그어지고 오늘 봉까지 이어져요. 같은 봉을 두 번 누르면 수평선이에요. 코인·봉 단위별로 이 기기에 저장돼요."],
+  ["매매 일지", "내 지갑의 체결을 주문 단위로 묶어 보여줘요. 한국시간 09:00~09:45에 BTC·ETH·SOL을 거래한 건 \"봇 시간대\"로 따로 표시해요(그 시간에 직접 거래했다면 봇으로 잘못 나올 수 있어요). 메모는 이 기기 브라우저에만 저장돼요."],
   ["호가 벽", "주문장에서 가장 큰 매수·매도 대기 주문이 몰린 가격이에요. 언제든 취소될 수 있어서 참고만 하세요."],
   ["봇 목표 노출", "계좌 평가금 대비 포지션 크기예요. +1.00배면 평가금만큼 롱, −0.50배면 평가금 절반만큼 숏이에요."]
 ];
@@ -472,6 +480,71 @@ function connect() {
   };
   setInterval(() => wsSend({ method: "ping" }), 30000);
 }
+
+/* ---------- 매매 일지 (내 체결 + 메모) ---------- */
+const NOTES_KEY = "hlnotes";
+const loadNotes = () => { try { return JSON.parse(localStorage.getItem(NOTES_KEY) || "{}"); } catch (e) { return {}; } };
+const saveNotes = n => { try { localStorage.setItem(NOTES_KEY, JSON.stringify(n)); return true; } catch (e) { return false; } };
+const DIR_KO = { "Open Long": "롱 진입", "Close Long": "롱 정리", "Open Short": "숏 진입", "Close Short": "숏 정리", "Buy": "현물 매수", "Sell": "현물 매도", "Long > Short": "롱→숏 전환", "Short > Long": "숏→롱 전환" };
+S.trades = []; S.jFilter = "all";
+function isBotTime(t, coin) { const d = new Date(t + 9 * 3600e3); const m = d.getUTCHours() * 60 + d.getUTCMinutes(); return BOT_COINS.includes(coin) && m >= 9 * 60 && m <= 9 * 60 + 45; }
+async function loadFills() {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(S.addr || "")) { S.trades = []; renderJournal(); return; }
+  try {
+    const f = await info({ type: "userFillsByTime", user: S.addr, startTime: Date.now() - 180 * 864e5, aggregateByTime: true });
+    const by = {};
+    for (const x of f) {
+      const g = by[x.oid] || (by[x.oid] = { oid: String(x.oid), coin: x.coin, dir: x.dir, side: x.side, time: x.time, usd: 0, sz: 0, pnl: 0, fee: 0 });
+      g.usd += +x.px * +x.sz; g.sz += +x.sz; g.pnl += +x.closedPnl; g.fee += +x.fee; g.time = Math.min(g.time, x.time);
+    }
+    S.trades = Object.values(by).map(g => ({ ...g, px: g.usd / g.sz, bot: isBotTime(g.time, g.coin) })).sort((a, b) => b.time - a.time);
+  } catch (e) { S.trades = null; }
+  renderJournal(); drawMarkers();
+}
+function renderJournal() {
+  const o = $("jList"); if (!o) return;
+  if (!S.addr) { o.innerHTML = `<p class="mute">위 "내 계좌"에 지갑 주소를 넣으면 체결 내역이 여기 나와요.</p>`; $("jSum").textContent = ""; return; }
+  if (S.trades === null) { o.innerHTML = `<p class="dn">체결 내역을 불러오지 못했어요.</p>`; return; }
+  const notes = loadNotes();
+  const L = S.trades.filter(t => S.jFilter === "all" || (S.jFilter === "manual" ? !t.bot : t.bot));
+  const man = S.trades.filter(t => !t.bot), bot = S.trades.filter(t => t.bot);
+  const sum = a => a.reduce((s, t) => s + t.pnl - t.fee, 0);
+  $("jSum").innerHTML = `최근 180일 실현손익(수수료 뺀 값): 수동 <b class="num ${cls(sum(man))}">${usd(sum(man))}</b> (${man.length}건) · 봇 <b class="num ${cls(sum(bot))}">${usd(sum(bot))}</b> (${bot.length}건) · 메모 ${Object.values(notes).filter(n => n.text).length}개`;
+  if (!L.length) { o.innerHTML = `<p class="mute">해당하는 체결이 없어요.</p>`; return; }
+  o.innerHTML = L.slice(0, 150).map(t => {
+    const d = new Date(t.time), when = d.toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+    const coin = t.coin.startsWith("@") ? "현물 " + t.coin : t.coin, dir = DIR_KO[t.dir] || t.dir;
+    const n = notes[t.oid]?.text || "";
+    const pnl = Math.abs(t.pnl) > 0.005 ? `<span class="num ${cls(t.pnl)}">${t.pnl >= 0 ? "+" : ""}$${fmt(t.pnl, 2)}</span>` : "";
+    return `<div class="card jt">
+      <div class="row" style="justify-content:space-between">
+        <span><b class="num">${esc(coin)}</b> <span class="${/롱 진입|매수|숏 정리|→롱/.test(dir) ? "up" : "dn"}">${esc(dir)}</span> <span class="pill ${t.bot ? "flat" : "long"}" style="font-weight:500">${t.bot ? "봇 시간대" : "수동"}</span></span>
+        <span class="mute num" style="font-size:13px">${esc(when)}</span>
+      </div>
+      <div class="s">${fmt(t.px, pxd(t.px))}에 $${fmt(t.usd, 0)} ${pnl ? "· 실현 " + pnl : ""} · 수수료 $${fmt(t.fee, 2)}</div>
+      <textarea data-oid="${esc(t.oid)}" rows="${n ? 3 : 1}" placeholder="메모 남기기">${esc(n)}</textarea>
+      <div class="s jsaved" data-for="${esc(t.oid)}">${n && notes[t.oid].at ? "저장됨 " + esc(new Date(notes[t.oid].at).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })) : ""}</div>
+    </div>`;
+  }).join("");
+}
+let noteTm = {};
+$("jList").addEventListener("input", e => {
+  const ta = e.target.closest("textarea[data-oid]"); if (!ta) return;
+  ta.rows = Math.max(3, ta.rows);
+  const oid = ta.dataset.oid; clearTimeout(noteTm[oid]);
+  noteTm[oid] = setTimeout(() => {
+    const n = loadNotes(); const v = ta.value.trim();
+    if (v) n[oid] = { text: v, at: Date.now() }; else delete n[oid];
+    const ok = saveNotes(n);
+    const lab = document.querySelector(`.jsaved[data-for="${CSS.escape(oid)}"]`);
+    if (lab) lab.textContent = ok ? (v ? "저장됨" : "지웠어요") : "저장 실패 (브라우저 저장 공간을 못 써요)";
+    $("jSum").innerHTML && renderJournalSumOnly(); drawMarkers();
+  }, 500);
+});
+function renderJournalSumOnly() { const el = $("jSum"); const cnt = Object.values(loadNotes()).filter(n => n.text).length; el.innerHTML = el.innerHTML.replace(/메모 \d+개/, `메모 ${cnt}개`); }
+$("jFilter").addEventListener("click", e => { const f = e.target.closest("button")?.dataset.f; if (!f) return; S.jFilter = f; document.querySelectorAll("#jFilter button").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === f)); renderJournal(); });
+$("jCopy").onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(loadNotes())); $("jMsg").textContent = "메모를 복사했어요. 다른 기기의 붙여넣기 칸에 넣으면 돼요."; } catch (e) { $("jImport").value = JSON.stringify(loadNotes()); $("jMsg").textContent = "복사가 막혀서 아래 칸에 넣어뒀어요. 길게 눌러 복사하세요."; } };
+$("jLoad").onclick = () => { try { const inc = JSON.parse($("jImport").value); const n = loadNotes(); let c = 0; for (const [k, v] of Object.entries(inc)) if (v && v.text && (!n[k] || (v.at || 0) > (n[k].at || 0))) { n[k] = v; c++; } saveNotes(n); $("jMsg").textContent = `메모 ${c}개를 합쳤어요.`; renderJournal(); drawMarkers(); } catch (e) { $("jMsg").textContent = "붙여넣은 내용을 읽지 못했어요."; } };
 
 /* ---------- 직접 긋기 ---------- */
 let myLines = [], anchor = null, drawMode = false;
@@ -509,7 +582,7 @@ function controls() {
   $("coins").innerHTML = COINS.map(c => `<button data-c="${c}" aria-pressed="${c === S.coin}">${c}</button>`).join("");
   $("tfs").innerHTML = TFS.map(([t]) => `<button data-t="${t}" aria-pressed="${t === S.tf}">${t === "1d" ? "1일 (봇)" : t}</button>`).join("");
   $("subRsi").setAttribute("aria-pressed", S.sub === "rsi"); $("subMacd").setAttribute("aria-pressed", S.sub === "macd");
-  $("showWhale").setAttribute("aria-pressed", S.showWhale); $("showWall").setAttribute("aria-pressed", S.showWall); $("showAuto").setAttribute("aria-pressed", S.showAuto); $("showChan").setAttribute("aria-pressed", S.showChan); $("showFib").setAttribute("aria-pressed", S.showFib);
+  $("showWhale").setAttribute("aria-pressed", S.showWhale); $("showWall").setAttribute("aria-pressed", S.showWall); $("showAuto").setAttribute("aria-pressed", S.showAuto); $("showMine").setAttribute("aria-pressed", S.showMine); $("showChan").setAttribute("aria-pressed", S.showChan); $("showFib").setAttribute("aria-pressed", S.showFib);
 }
 $("coins").addEventListener("click", e => { const c = e.target.closest("button")?.dataset.c; if (!c || c === S.coin) return; S.coin = c; S.book = null; save(); controls(); resub(); loadCandles(); renderMarket(); renderWhales(); });
 $("wx").addEventListener("change", e => { S.wx = +e.target.value; save(); renderWhales(); drawMarkers(); renderBrief(); });
@@ -519,9 +592,10 @@ $("subMacd").onclick = () => { S.sub = "macd"; save(); controls(); drawAll(false
 $("showWhale").onclick = () => { S.showWhale = !S.showWhale; save(); controls(); drawMarkers(); };
 $("showChan").onclick = () => { S.showChan = !S.showChan; save(); controls(); drawAuto(); };
 $("showFib").onclick = () => { S.showFib = !S.showFib; save(); controls(); drawAuto(); renderBrief(); };
+$("showMine").onclick = () => { S.showMine = !S.showMine; save(); controls(); drawMarkers(); };
 $("showAuto").onclick = () => { S.showAuto = !S.showAuto; save(); controls(); drawAuto(); renderBrief(); };
 $("showWall").onclick = () => { S.showWall = !S.showWall; save(); controls(); drawWalls(); };
-$("acctForm").addEventListener("submit", e => { e.preventDefault(); S.addr = $("addr").value.trim(); save(); loadAcct(); });
+$("acctForm").addEventListener("submit", e => { e.preventDefault(); S.addr = $("addr").value.trim(); save(); loadAcct(); loadFills(); });
 $("rpUp").onclick = () => rpGuess(true); $("rpDn").onclick = () => rpGuess(false); $("rpNext").onclick = rpNew;
 $("addr").value = S.addr || "";
 $("wx").value = String(S.wx || 1);
@@ -530,9 +604,9 @@ controls(); renderWhales(); renderAcct();
 loadCtx().catch(() => { $("status").textContent = "데이터를 못 불러왔어요"; $("status").className = "dn"; });
 loadCandles().catch(() => {});
 loadBot().then(rpNew).catch(() => { $("sig").innerHTML = `<span class="dn">봇 신호를 계산하지 못했어요.</span>`; });
-loadAcct();
+loadAcct(); loadFills();
 connect();
 setInterval(() => loadCtx().catch(() => {}), 30000);
-setInterval(() => loadAcct(), 60000);
+setInterval(() => { loadAcct(); if (!document.activeElement?.matches?.("textarea[data-oid]")) loadFills(); }, 60000);
 setInterval(() => loadBot().catch(() => {}), 3600000);
 }

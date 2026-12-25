@@ -14,11 +14,11 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Noto Sans KR
 h1,h2,.num{font-family:"Space Grotesk","Noto Sans KR",sans-serif}
 h2{font-size:19px;margin:0 0 10px}
 a{color:var(--acc)}
-button,select,input{font:inherit;color:var(--ink)}
+button,select,input,textarea{font:inherit;color:var(--ink)}
 button{background:var(--pan2);border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}
 button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-input{background:var(--pan2);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;font-size:16px;width:100%}
+input,textarea{background:var(--pan2);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;font-size:16px;width:100%}
 .wrap{max-width:1240px;margin:0 auto;padding:0 14px}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
 .top{display:flex;align-items:center;gap:12px;padding:10px 0;flex-wrap:wrap}
@@ -59,6 +59,8 @@ th{color:var(--mute);font-weight:500}
 .scroll{overflow-x:auto}
 details{background:var(--pan);border:1px solid var(--line);border-radius:12px;margin:0 0 8px}
 details summary{padding:12px 14px;cursor:pointer;font-weight:500}
+textarea{min-height:44px;padding:10px 12px;line-height:1.5;resize:vertical;margin-top:8px}
+.jt textarea{display:block}
 details p{margin:0;padding:0 14px 12px;color:#c3c8dc}
 #rp{height:300px}
 .note{font-size:12px;color:var(--mute);margin-top:8px}
@@ -96,6 +98,7 @@ nav.tabs a b{display:block;font-size:15px;color:var(--ink);font-weight:500}
   <span class="mute" style="font-size:13px;margin-left:8px">표시</span>
   <button id="showWhale" aria-pressed="true">고래 체결</button>
   <button id="showWall" aria-pressed="true">호가 벽</button>
+  <button id="showMine" aria-pressed="true">내 매매</button>
   <button id="showAuto" aria-pressed="true">추세선·지지저항</button>
   <button id="showChan" aria-pressed="true">채널</button>
   <button id="showFib" aria-pressed="false">피보나치</button>
@@ -128,6 +131,24 @@ nav.tabs a b{display:block;font-size:15px;color:var(--ink);font-weight:500}
   </form>
   <div id="acctOut" style="margin-top:10px"></div>
   <div class="note">주소는 이 브라우저에만 저장돼요. 조회만 하고 주문은 못 해요.</div>
+ </section>
+
+
+ <section id="journal">
+  <h2>매매 일지</h2>
+  <div class="row" id="jFilter" style="margin-bottom:8px">
+   <button data-f="all" aria-pressed="true">전체</button><button data-f="manual" aria-pressed="false">수동만</button><button data-f="bot" aria-pressed="false">봇 시간대만</button>
+  </div>
+  <div class="s mute" id="jSum" style="font-size:13px;margin-bottom:8px"></div>
+  <div id="jList" style="display:grid;gap:8px"></div>
+  <details style="margin-top:12px"><summary>메모 백업·다른 기기로 옮기기</summary>
+   <p>메모는 이 기기 브라우저에만 저장돼요. 브라우저 기록을 지우면 사라지니 가끔 복사해 두세요.</p>
+   <div style="padding:0 14px 12px;display:grid;gap:8px">
+    <div class="row"><button id="jCopy">메모 전체 복사</button><button id="jLoad">붙여넣은 메모 합치기</button></div>
+    <textarea id="jImport" rows="3" placeholder="다른 기기에서 복사한 메모를 여기에 붙여넣기"></textarea>
+    <span id="jMsg" class="mute" style="font-size:13px"></span>
+   </div>
+  </details>
  </section>
 
  <section id="market">
@@ -164,10 +185,10 @@ nav.tabs a b{display:block;font-size:15px;color:var(--ink);font-weight:500}
  <a href="#brief-sec"><b>흐름</b></a>
  <a href="#bot"><b>봇</b></a>
  <a href="#whale"><b>고래</b></a>
- <a href="#replay"><b>연습</b></a>
+ <a href="#journal"><b>일지</b></a>
 </nav>
 
 <script src="lwc.js?v=4.2.3"></script>
-<script src="app.js?v=20261223c"></script>
+<script src="app.js?v=20261225b"></script>
 </body>
 </html>
